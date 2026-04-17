@@ -1,0 +1,68 @@
+[project]
+name = "slacker"
+version = "0.1.0"
+description = "Slacker reads Slack threads and search for your agent using browser-extracted tokens (xoxc + xoxd)."
+readme = "README.md"
+authors = [
+    { name = "Collin Dutter", email = "collin@griptape.ai" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "cattrs>=26.1.0",
+    "click>=8.3.2",
+    "httpx>=0.28.1",
+    "keyring>=25.7.0",
+    "xdg-base-dirs>=6.0.2",
+]
+
+[project.scripts]
+slacker = "slacker.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.7,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+    "ruff>=0.15.11",
+    "ty>=0.0.31",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    # Incompatible with the formatter.
+    "COM812",
+    "ISC001",
+]
+
+[tool.ruff.lint.flake8-pytest-style]
+raises-require-match-for = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",    # assert is the whole point of tests
+    "S105",    # fake xoxc/xoxd tokens flagged as passwords
+    "S106",    # fake tokens passed to constructors
+    "D",       # tests don't need docstrings
+    "ANN",     # tests don't need full annotations
+    "PLR2004", # magic numbers in assertions are fine
+    "SLF001",  # tests exercise private helpers
+]
+
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

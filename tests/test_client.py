@@ -79,3 +79,36 @@ def test_call_skips_none_and_stringifies_bools(config: Config):
     assert "maybe" not in body
     assert body["flag"] == ["true"]
     assert body["other"] == ["false"]
+
+
+def test_download_streams_to_dest(config: Config, tmp_path):
+    captured: dict = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["method"] = req.method
+        captured["authorization"] = req.headers.get("authorization")
+        captured["cookie"] = req.headers.get("cookie")
+        return httpx.Response(200, content=b"bytes", headers={"content-type": "image/png"})
+
+    dest = tmp_path / "shot.png"
+    with _client_with_handler(config, handler) as client:
+        written = client.download("https://files.slack.com/files-pri/T1-F1/download/shot.png", dest)
+
+    assert written == len(b"bytes")
+    assert dest.read_bytes() == b"bytes"
+    assert captured["method"] == "GET"
+    assert captured["authorization"] == "Bearer xoxc-token"
+    assert captured["cookie"] == f"d={quote(config.xoxd_cookie, safe='')}"
+
+
+def test_download_rejects_html_response(config: Config, tmp_path):
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=b"<html>login</html>", headers={"content-type": "text/html; charset=utf-8"}
+        )
+
+    with (
+        _client_with_handler(config, handler) as client,
+        pytest.raises(SlackError, match="HTML page"),
+    ):
+        client.download("https://files.slack.com/files-pri/T1-F1/download/shot.png", tmp_path / "x")

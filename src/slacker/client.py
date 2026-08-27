@@ -8,6 +8,7 @@ from urllib.parse import quote
 import httpx
 
 if TYPE_CHECKING:
+    from pathlib import Path
     from types import TracebackType
 
     from .config import Config
@@ -69,3 +70,21 @@ class SlackClient:
             msg = f"{method} failed: {data.get('error', 'unknown error')} ({data})"
             raise SlackError(msg)
         return data
+
+    def download(self, url: str, dest: Path) -> int:
+        """Stream a private Slack file to dest and return the byte count."""
+        headers = {"Authorization": f"Bearer {self._config.xoxc_token}"}
+        written = 0
+        with self._http.stream("GET", url, headers=headers, follow_redirects=True) as resp:
+            resp.raise_for_status()
+            content_type = resp.headers.get("content-type", "")
+            if content_type.startswith("text/html"):
+                msg = (
+                    f"{url} returned an HTML page instead of file bytes; "
+                    "the credentials are probably expired or lack access."
+                )
+                raise SlackError(msg)
+            with dest.open("wb") as fh:
+                for chunk in resp.iter_bytes():
+                    written += fh.write(chunk)
+        return written

@@ -9,8 +9,8 @@ including private channels and DMs, without creating a Slack app.
 
 > **Read-only by design:** `slacker` does not expose any write operations
 > (no sending messages, reactions, edits, deletes, or other mutations),
-> and it never will. The CLI is strictly for reading threads and running
-> searches.
+> and it never will. The CLI is strictly for reading threads, downloading
+> files, and running searches.
 
 ## Install
 
@@ -105,6 +105,16 @@ Search messages:
 
 ```sh
 slacker search-messages 'from:@someone in:#general "quarterly plan"'
+```
+
+Download files attached to messages. Targets can be file IDs, file permalinks,
+or `files.slack.com` URLs (`read-thread` reports IDs in both output formats):
+
+```sh
+slacker download-file F0123456789 --dir ~/Downloads
+slacker download-file "https://myteam.slack.com/files/U0123456789/F0123456789/clip.mp4"
+slacker download-file F0123456789 F9876543210 --dir ./attachments
+slacker download-file F0123456789 --name clip.mp4 --force
 ```
 
 Install the Claude Code skill so agents know how to use `slacker`:

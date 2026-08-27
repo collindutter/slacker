@@ -147,6 +147,137 @@ def test_read_thread_requires_args():
     assert "--url" in result.output or "--channel" in result.output
 
 
+@pytest.mark.usefixtures("xdg_home")
+def test_read_thread_text_lists_files(monkeypatch):
+    _write_config()
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "messages": [
+                    {
+                        "ts": "1.1",
+                        "user": "U1",
+                        "text": "see video",
+                        "files": [
+                            {
+                                "id": "F1",
+                                "name": "clip.mp4",
+                                "mimetype": "video/mp4",
+                                "size": 42,
+                            },
+                        ],
+                    },
+                ],
+            },
+        )
+
+    _install_client(monkeypatch, handler)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["read-thread", "--format", "text", "--channel", "C1", "--ts", "1.1"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "file F1: clip.mp4 (video/mp4, 42 bytes)" in result.output
+
+
+@pytest.mark.usefixtures("xdg_home")
+def test_download_file_by_id_into_directory(monkeypatch, tmp_path):
+    _write_config()
+    download_url = "https://files.slack.com/files-pri/T1-F1/download/clip.mp4"
+    captured: dict = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/files.info":
+            captured["body"] = dict(pair.split("=", 1) for pair in req.content.decode().split("&"))
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "file": {"name": "clip.mp4", "url_private_download": download_url},
+                },
+            )
+        captured["download_url"] = str(req.url)
+        captured["authorization"] = req.headers.get("authorization")
+        return httpx.Response(200, content=b"video-bytes", headers={"content-type": "video/mp4"})
+
+    _install_client(monkeypatch, handler)
+
+    dest_dir = tmp_path / "downloads"
+    runner = CliRunner()
+    result = runner.invoke(main, ["download-file", "F0BSSJFJCJD", "-d", str(dest_dir)])
+    assert result.exit_code == 0, result.output
+    assert captured["body"]["file"] == "F0BSSJFJCJD"
+    assert captured["download_url"] == download_url
+    assert captured["authorization"] == "Bearer xoxc-111"
+    assert (dest_dir / "clip.mp4").read_bytes() == b"video-bytes"
+    assert "11 bytes" in result.output
+
+
+@pytest.mark.usefixtures("xdg_home")
+def test_download_file_from_private_url_to_explicit_path(monkeypatch, tmp_path):
+    _write_config()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert req.url.host == "files.slack.com"
+        return httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+
+    _install_client(monkeypatch, handler)
+
+    url = "https://files.slack.com/files-pri/T1-F1/download/shot.png"
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["download-file", url, "-d", str(tmp_path / "out"), "--name", "renamed.png"],
+    )
+    assert result.exit_code == 0, result.output
+    dest = tmp_path / "out" / "renamed.png"
+    assert dest.read_bytes() == b"png"
+
+    again = runner.invoke(
+        main,
+        ["download-file", url, "-d", str(tmp_path / "out"), "--name", "renamed.png"],
+    )
+    assert again.exit_code != 0
+    assert "already exists" in again.output
+
+    forced = runner.invoke(
+        main,
+        [
+            "download-file",
+            url,
+            "-d",
+            str(tmp_path / "out"),
+            "--name",
+            "renamed.png",
+            "--force",
+        ],
+    )
+    assert forced.exit_code == 0, forced.output
+
+
+@pytest.mark.usefixtures("xdg_home")
+def test_download_file_name_rejects_multiple_targets():
+    _write_config()
+    runner = CliRunner()
+    result = runner.invoke(main, ["download-file", "F1234567", "F7654321", "--name", "x"])
+    assert result.exit_code != 0
+    assert "--name only works" in result.output
+
+
+@pytest.mark.usefixtures("xdg_home")
+def test_download_file_rejects_unparsable_target():
+    _write_config()
+    runner = CliRunner()
+    result = runner.invoke(main, ["download-file", "not-a-file"])
+    assert result.exit_code != 0
+    assert "Could not parse file target" in result.output
+
+
 def test_skill_install_writes_skill_md(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     runner = CliRunner()

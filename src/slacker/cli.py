@@ -7,14 +7,17 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
-from urllib.parse import unquote
+from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote, urlsplit
 
 import click
 
 from .client import SlackClient
 from .config import Config, config_path
 from .curl_parser import parse_curl
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 @click.group()
@@ -253,8 +256,90 @@ def search_messages(  # noqa: PLR0913
 
 
 # ---------------------------------------------------------------------------
+# download-file
+# ---------------------------------------------------------------------------
+
+
+_FILE_ID_RE = re.compile(r"^F[A-Z0-9]{6,}$")
+_FILE_PERMALINK_RE = re.compile(
+    r"https://[\w.-]+\.slack\.com/files/[^/]+/(?P<file_id>F[A-Z0-9]+)",
+)
+_PRIVATE_FILE_PREFIX = "https://files.slack.com/"
+
+
+@main.command("download-file")
+@click.argument("targets", nargs=-1, required=True)
+@click.option(
+    "--dir",
+    "-d",
+    "directory",
+    type=click.Path(path_type=Path, file_okay=False),
+    default=Path(),
+    show_default="current directory",
+    help="Directory to write downloads into. Created if missing.",
+)
+@click.option(
+    "--name",
+    help="Filename to write instead of the Slack filename. Single target only.",
+)
+@click.option("--force", is_flag=True, help="Overwrite existing files.")
+def download_file(
+    targets: tuple[str, ...],
+    directory: Path,
+    name: str | None,
+    *,
+    force: bool,
+) -> None:
+    """Download Slack files. TARGETS are file IDs, file permalinks, or files.slack.com URLs."""
+    if name and len(targets) > 1:
+        msg = "--name only works with a single target."
+        raise click.ClickException(msg)
+
+    directory.mkdir(parents=True, exist_ok=True)
+    cfg = _load_config_or_fail()
+    with SlackClient(cfg) as client:
+        for target in targets:
+            url, slack_name = _resolve_file_target(client, target)
+            dest = directory / _safe_filename(name or slack_name)
+            if dest.exists() and not force:
+                msg = f"{dest} already exists. Re-run with --force to overwrite."
+                raise click.ClickException(msg)
+            written = client.download(url, dest)
+            click.echo(f"{dest} ({written} bytes)")
+
+
+# ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+def _resolve_file_target(client: SlackClient, target: str) -> tuple[str, str]:
+    """Return the download URL and filename for a file ID, permalink, or private URL."""
+    if target.startswith(_PRIVATE_FILE_PREFIX):
+        return target, _safe_filename(unquote(urlsplit(target).path.rsplit("/", 1)[-1]))
+
+    permalink = _FILE_PERMALINK_RE.search(target)
+    file_id = permalink.group("file_id") if permalink else target
+    if not _FILE_ID_RE.match(file_id):
+        msg = (
+            f"Could not parse file target {target!r}. Expected a file ID (F0123456789), "
+            "a https://<workspace>.slack.com/files/... permalink, or a "
+            "https://files.slack.com/... URL."
+        )
+        raise click.ClickException(msg)
+
+    info = client.call("files.info", file=file_id).get("file", {})
+    url = info.get("url_private_download") or info.get("url_private")
+    if not url:
+        msg = f"File {file_id} has no downloadable URL (it may be an external or deleted file)."
+        raise click.ClickException(msg)
+    return url, _safe_filename(info.get("name") or file_id)
+
+
+def _safe_filename(name: str) -> str:
+    """Reduce a Slack-provided name to a single, non-traversing path component."""
+    cleaned = Path(name.replace("\\", "/")).name.strip()
+    return cleaned or "slack-download"
 
 
 def _read_curl(source: str, file_path: str | None) -> str:
@@ -327,6 +412,17 @@ def _print_thread_text(messages: list[dict[str, Any]]) -> None:
         ts = msg.get("ts", "")
         text = msg.get("text") or ""
         click.echo(f"[{ts}] @{user}: {text}")
+        _print_files_text(msg.get("files") or [])
+
+
+def _print_files_text(files: Iterable[dict[str, Any]]) -> None:
+    for f in files:
+        file_id = f.get("id", "?")
+        name = f.get("name") or f.get("title") or ""
+        mimetype = f.get("mimetype") or f.get("filetype") or "?"
+        size = f.get("size")
+        details = mimetype if size is None else f"{mimetype}, {size} bytes"
+        click.echo(f"    file {file_id}: {name} ({details})")
 
 
 def _redact(value: str, keep: int = 6) -> str:
